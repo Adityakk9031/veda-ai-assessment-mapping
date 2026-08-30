@@ -18,6 +18,73 @@ interface AnswerSheetViewerProps {
   onPageChange: (page: number) => void;
 }
 
+// Dedicated Canvas Renderer for base64 PDFs to prevent blank iframe sandboxing
+const PdfCanvasRenderer: React.FC<{ pdfData: string; pageNumber: number }> = ({
+  pdfData,
+  pageNumber,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    let isCancelled = false;
+    async function renderPage() {
+      try {
+        const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+        const base64 = pdfData
+          .replace(/^data:application\/pdf;base64,/, '')
+          .replace(/^data:[^;]+;base64,/, '');
+        const binary = atob(base64);
+        const len = binary.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+
+        const pdf = await pdfjs.getDocument({
+          data: bytes,
+          useSystemFonts: true,
+          disableFontFace: false,
+        } as any).promise;
+
+        const page = await pdf.getPage(Math.min(Math.max(pageNumber, 1), pdf.numPages));
+        const viewport = page.getViewport({ scale: 2.0 });
+
+        if (canvasRef.current && !isCancelled) {
+          const canvas = canvasRef.current;
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            await page.render({ canvasContext: ctx, viewport } as any).promise;
+          }
+        }
+      } catch (err) {
+        console.warn('PdfCanvasRenderer fallback to object/embed:', err);
+        setLoadError(true);
+      }
+    }
+    renderPage();
+    return () => {
+      isCancelled = true;
+    };
+  }, [pdfData, pageNumber]);
+
+  if (loadError) {
+    return (
+      <object
+        data={pdfData}
+        type="application/pdf"
+        className="w-full h-full border-0 pointer-events-none"
+      >
+        <iframe src={pdfData} className="w-full h-full border-0 pointer-events-none" />
+      </object>
+    );
+  }
+
+  return <canvas ref={canvasRef} className="w-full h-full object-contain pointer-events-none" />;
+};
+
 export const AnswerSheetViewer: React.FC<AnswerSheetViewerProps> = ({
   answerSheetPages,
   questions,
@@ -64,7 +131,6 @@ export const AnswerSheetViewer: React.FC<AnswerSheetViewerProps> = ({
         onPageChange(targetPage);
       }
 
-      // Smoothly scroll to the target bounding box
       if (containerRef.current && canvasRef.current) {
         const canvasHeight = canvasRef.current.offsetHeight;
         if (selectedQuestion.orderIndex === 1) {
@@ -88,13 +154,14 @@ export const AnswerSheetViewer: React.FC<AnswerSheetViewerProps> = ({
         : generateBiologyAnswerSheetPage2();
   }
 
-  // Helper to extract raw SVG text if it is an SVG data URI
-  let rawSvgContent: string | null = null;
+  // Check if current page is PDF
   const isPdf =
     typeof currentPageData === 'string' &&
     (currentPageData.startsWith('data:application/pdf') ||
       currentPageData.toLowerCase().endsWith('.pdf'));
 
+  // Extract raw SVG text if it is an SVG data URI
+  let rawSvgContent: string | null = null;
   if (currentPageData && !isPdf) {
     if (currentPageData.startsWith('data:image/svg+xml;base64,')) {
       try {
@@ -180,13 +247,9 @@ export const AnswerSheetViewer: React.FC<AnswerSheetViewerProps> = ({
           }}
           className="relative bg-[#fffdfa] shadow-2xl rounded-lg overflow-hidden max-w-[750px] w-full aspect-[800/1130] shrink-0 border border-zinc-700 my-2"
         >
-          {/* Answer Sheet Rendering: PDF / SVG / Image */}
+          {/* Answer Sheet Rendering: High-Res PDF Canvas / SVG / Image */}
           {isPdf ? (
-            <iframe
-              src={`${currentPageData}#toolbar=0&navpanes=0&scrollbar=0`}
-              className="w-full h-full border-0 pointer-events-none"
-              title={`Answer Sheet PDF Page ${safePageNumber}`}
-            />
+            <PdfCanvasRenderer pdfData={currentPageData} pageNumber={safePageNumber} />
           ) : rawSvgContent ? (
             <div
               className="w-full h-full [&>svg]:w-full [&>svg]:h-full pointer-events-none"
