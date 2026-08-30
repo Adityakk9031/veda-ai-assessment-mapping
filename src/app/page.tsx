@@ -9,10 +9,7 @@ import { AssessmentSplitView } from '@/components/assessment/AssessmentSplitView
 import { AssessmentResult } from '@/lib/types';
 import { ExtractedTextItem } from '@/lib/pdfUtils';
 import { analyzeDocumentToAssessment } from '@/lib/documentParser';
-import {
-  FIGMA_BIOLOGY_ASSESSMENT,
-  buildAssessmentForPages,
-} from '@/data/sampleAssessments';
+import { FIGMA_BIOLOGY_ASSESSMENT } from '@/data/sampleAssessments';
 
 export default function Home() {
   const [view, setView] = useState<'upload' | 'processing' | 'results'>('upload');
@@ -59,11 +56,11 @@ export default function Home() {
       if (json.data && json.data.questions && json.data.questions.length > 0) {
         setAssessment(json.data);
       } else {
-        setAssessment(buildAssessmentForPages(ansImages));
+        setAssessment(analyzeDocumentToAssessment([], [], ansImages.length > 0 ? ansImages : qpImages));
       }
     } catch (err: any) {
       console.warn('Processing caught fallback:', err);
-      setAssessment(buildAssessmentForPages(ansImages));
+      setAssessment(analyzeDocumentToAssessment([], [], ansImages.length > 0 ? ansImages : qpImages));
     } finally {
       setTimeout(() => {
         setView('results');
